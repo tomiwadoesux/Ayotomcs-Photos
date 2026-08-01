@@ -4,6 +4,26 @@
 :root {
   --background: #0f0f0f;
   --foreground: #ededed;
+  /* One corner radius for the whole site. Change this line and every rounded
+     corner follows — images, cards, chips, panels. */
+  --radius: 0.75rem;
+
+  /* Tailwind's rounded-* utilities each read their own scale step, which is
+     how six different radii ended up on the page. Pointing every step at the
+     value above collapses them into one, so rounded-sm and rounded-xl come out
+     identical and a stray choice in some component can't reintroduce drift.
+     These live here rather than in @theme because :root sits outside
+     Tailwind's own @layer theme and so reliably wins.
+     rounded-full is left alone — a circle is a shape, not a corner radius. */
+  --radius-xs: var(--radius);
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --radius-4xl: var(--radius);
+
   color-scheme: dark;
 }
 
@@ -18,10 +38,22 @@
   --color-foreground: var(--foreground);
   --font-sans: "Anaheim", sans-serif;
   --font-mono: "Anaheim", sans-serif;
+
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: "Anaheim", sans-serif;
+}
+
+/* The carousel scrolls horizontally; a visible scrollbar under it would fight
+   the images for attention. Swipe, drag and the dots carry the affordance. */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

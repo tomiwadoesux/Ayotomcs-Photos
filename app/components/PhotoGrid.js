@@ -19,7 +19,7 @@ export default function PhotoGrid() {
         {images.map((img) => (
           <div
             key={img.id}
-            className="aspect-[4/5] bg-neutral-900 overflow-hidden relative group cursor-pointer"
+            className="aspect-[4/5] bg-neutral-900 rounded-lg overflow-hidden relative group cursor-pointer"
           >
             <img
               src={img.src}

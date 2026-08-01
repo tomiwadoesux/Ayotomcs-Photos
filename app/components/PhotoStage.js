@@ -2,6 +2,7 @@
 import { useState, useRef } from "react";
 import Image from "next/image";
 import PhotoLightbox from "./PhotoLightbox";
+import PhotoCarousel from "./PhotoCarousel";
 import ListeningTo from "./ListeningTo";
 
 export default function PhotoStage({ photo }) {
@@ -11,9 +12,14 @@ export default function PhotoStage({ photo }) {
   const imageRef = useRef(null);
   const [sourceRect, setSourceRect] = useState(null);
   const [cachedSrc, setCachedSrc] = useState(null);
+  const [startIndex, setStartIndex] = useState(0);
 
   if (!photo) return null;
 
+  const images = photo.images?.length ? photo.images : [];
+  const isCarousel = images.length > 1;
+
+  // Single image: measure the one element we have.
   const handleImageClick = () => {
     if (imageRef.current) {
       setSourceRect(imageRef.current.getBoundingClientRect());
@@ -21,6 +27,15 @@ export default function PhotoStage({ photo }) {
       const imgEl = imageRef.current.querySelector("img");
       if (imgEl) setCachedSrc(imgEl.currentSrc || imgEl.src);
     }
+    setStartIndex(0);
+    setLightboxOpen(true);
+  };
+
+  // Carousel: the slide reports its own box and cached URL.
+  const handleSlideClick = (index, rect, slideSrc) => {
+    setSourceRect(rect);
+    setCachedSrc(slideSrc);
+    setStartIndex(index);
     setLightboxOpen(true);
   };
 
@@ -47,27 +62,41 @@ export default function PhotoStage({ photo }) {
     <>
       <div id={photo.slug} className="flex flex-col pt-4 md:pt-9 lg:pt-7 w-full h-full ">
         <div className="flex flex-col md:flex-row-reverse flex-1">
-          {/* Left: Image */}
-          <div className=" flex-2 lg:flex-1 w-full  md:pt-0 p-4 md:p-6 flex items-start justify-center">
-            <div
-              ref={imageRef}
-              className="relative w-full bg-neutral-900 rounded-sm cursor-pointer"
-              onClick={handleImageClick}
-            >
-              <Image
-                src={photo.src}
-                width={photo.width || 800}
-                height={photo.height || 1000}
-                alt={photo.title || "Photo"}
-                className="w-full h-auto object-contain"
-                sizes="(max-width: 768px) 100vw, 60vw"
-                priority={false}
+          {/* Left: Image, or a swipeable carousel when there's more than one.
+              min-w-0 matters here: without it a flex item's minimum width is
+              its content's intrinsic width, so the carousel's side-by-side
+              slides would set a floor wider than the column's share and
+              squeeze the metadata beside it — instead of scrolling. */}
+          <div className=" flex-2 lg:flex-1 w-full min-w-0 md:pt-0 p-4 md:p-6 flex items-start justify-center">
+            {isCarousel ? (
+              <PhotoCarousel
+                images={images}
+                title={photo.title}
+                onImageClick={handleSlideClick}
               />
-            </div>
+            ) : (
+              /* overflow-hidden is what makes the rounding visible here —
+                 without it the image's square corners paint straight over it. */
+              <div
+                ref={imageRef}
+                className="relative w-full bg-neutral-900 rounded-lg overflow-hidden cursor-pointer"
+                onClick={handleImageClick}
+              >
+                <Image
+                  src={images[0]?.src || photo.src}
+                  width={images[0]?.width || photo.width || 800}
+                  height={images[0]?.height || photo.height || 1000}
+                  alt={photo.title || "Photo"}
+                  className="w-full h-auto object-contain"
+                  sizes="(max-width: 768px) 100vw, 60vw"
+                  priority={false}
+                />
+              </div>
+            )}
           </div>
 
           {/* Right: Metadata */}
-          <div className="flex-1 w-full p-6 flex flex-col justify-start gap-8 text-foreground font-mono text-sm uppercase tracking-wide md:sticky md:top-8 md:self-start">
+          <div className="flex-1 w-full min-w-0 p-6 flex flex-col justify-start gap-8 text-foreground font-mono text-sm uppercase tracking-wide md:sticky md:top-8 md:self-start">
             {/* Metadata Top Divider */}
             <div className="w-full pb-">
               <svg
@@ -222,7 +251,9 @@ export default function PhotoStage({ photo }) {
       {/* Lightbox Modal */}
       {lightboxOpen && (
         <PhotoLightbox
-          photo={photo}
+          images={images}
+          startIndex={startIndex}
+          title={photo.title}
           cachedSrc={cachedSrc}
           sourceRect={sourceRect}
           onClose={() => setLightboxOpen(false)}

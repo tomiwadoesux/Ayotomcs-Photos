@@ -9,6 +9,16 @@ async function getPhoto(slug) {
     title,
     slug,
     location,
+    images[] {
+      _key,
+      asset-> {
+        _id,
+        url,
+        metadata {
+          dimensions
+        }
+      }
+    },
     image {
       asset-> {
         _id,
@@ -22,6 +32,12 @@ async function getPhoto(slug) {
   return await client.fetch(query, { slug });
 }
 
+// An entry can hold several images; the first one represents it in link
+// previews. Older entries only ever have the single `image`.
+function leadImage(photo) {
+  return photo?.images?.find((entry) => entry?.asset) || photo?.image || null;
+}
+
 export async function generateMetadata({ params }) {
   const { slug } = await params;
   const photo = await getPhoto(slug);
@@ -32,7 +48,14 @@ export async function generateMetadata({ params }) {
     };
   }
 
-  const ogImageUrl = urlFor(photo.image)
+  const lead = leadImage(photo);
+  if (!lead) {
+    return {
+      title: photo.title ? `${photo.title} | Ayotomcs` : "Photos | Ayotomcs",
+    };
+  }
+
+  const ogImageUrl = urlFor(lead)
     .width(1200)
     .height(630)
     .fit("crop")
@@ -76,9 +99,8 @@ export default async function PhotoPage({ params }) {
 
   // Full-size image for the brief moment before a real visitor is redirected,
   // and for any crawler that scrapes the page's images directly.
-  const imageUrl = photo?.image
-    ? urlFor(photo.image).width(1600).auto("format").url()
-    : null;
+  const lead = leadImage(photo);
+  const imageUrl = lead ? urlFor(lead).width(1600).auto("format").url() : null;
 
   // IMPORTANT: don't server-redirect here.
   //

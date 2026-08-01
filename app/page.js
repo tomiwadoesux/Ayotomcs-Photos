@@ -2,107 +2,17 @@ import { client, urlFor } from "@/sanity/lib/client";
 import Header from "./components/Header";
 import PhotoStage from "./components/PhotoStage";
 import ExifReader from "exifreader";
+import {
+  PHOTO_TZ,
+  exifToWallClock,
+  formatPhotoDate,
+  toMs,
+  utcFromWallTime,
+} from "@/lib/photoTime";
+import { resolveTrack } from "@/lib/music";
+import { withDevTestEntry } from "@/lib/devTestPhoto";
 
 export const revalidate = 60; // Revalidate every 60 seconds
-
-// Timezone the camera clock is assumed to be in when the photo has no
-// explicit EXIF offset. Used only for the music lookup, not for display.
-const PHOTO_TZ = process.env.NEXT_PUBLIC_PHOTO_TZ || "America/New_York";
-
-// Where the Spotify/lyrics API lives.
-const MUSIC_API_BASE =
-  process.env.NEXT_PUBLIC_MUSIC_API_BASE || "https://ayotomcs.me";
-// Only attach a track if it was played within this window of the photo time.
-const MAX_DIFF_MINUTES = 180;
-
-// Pick a quotable lyric line, skipping filler ("Yeah", "Mmm", ad-libs).
-function pickLyricQuote(lines) {
-  if (!lines || lines.length === 0) return null;
-  const quotable = lines.filter(
-    (line) => line.length >= 12 && !/^[([]/.test(line),
-  );
-  const pool = quotable.length > 0 ? quotable : lines;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-// Resolve "what was playing" on the SERVER so it's fetched once per
-// revalidation window and shared across all visitors — instead of every
-// browser firing one request per photo on every page load. A photo's music is
-// historical and immutable, so it can be cached well past the page's own
-// revalidate window.
-async function resolveTrack({ song, musicTime }) {
-  const fetchJson = async (url) => {
-    try {
-      const res = await fetch(url, { next: { revalidate: 86400 } });
-      return res.ok ? await res.json() : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const withQuote = (t) =>
-    t ? { ...t, lyricQuote: pickLyricQuote(t.lyricsSnippet) } : null;
-
-  // A manually tagged song wins over the automatic time lookup.
-  if (song) {
-    const data = await fetchJson(
-      `${MUSIC_API_BASE}/api/spotify/track?q=${encodeURIComponent(song)}`,
-    );
-    return withQuote(data?.title ? data : null);
-  }
-
-  if (musicTime) {
-    const data = await fetchJson(
-      `${MUSIC_API_BASE}/api/spotify/at?time=${encodeURIComponent(musicTime)}`,
-    );
-    const c = data?.closest;
-    return withQuote(c && c.diffMinutes <= MAX_DIFF_MINUTES ? c : null);
-  }
-
-  return null;
-}
-
-// Best-effort real timestamp (ms) for a value that may be a zoned ISO string,
-// a bare wall-clock string, or missing. Used to sort the feed by taken-date.
-function toMs(value) {
-  if (!value) return null;
-  const hasZone = /Z$|[+-]\d{2}:?\d{2}$/.test(value);
-  const d = new Date(hasZone ? value : `${value}Z`);
-  return isNaN(d.getTime()) ? null : d.getTime();
-}
-
-// EXIF datetimes are the camera's wall clock with no timezone (Sanity fakes a
-// trailing Z). Convert a wall-clock time to the real UTC instant so the
-// what-was-playing lookup lines up with the Spotify play log.
-function utcFromWallTime(wallClock, explicitOffset, timeZone) {
-  try {
-    const wallIso = String(wallClock).replace(
-      /(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/,
-      "",
-    );
-    if (explicitOffset) {
-      const d = new Date(`${wallIso}${explicitOffset}`);
-      return isNaN(d) ? null : d.toISOString();
-    }
-    const wall = new Date(`${wallIso}Z`);
-    if (isNaN(wall)) return null;
-    // Two passes converge on the UTC instant whose wall time in `timeZone`
-    // matches, handling DST correctly for the photo's own date
-    let utc = wall;
-    for (let i = 0; i < 2; i++) {
-      const utcRender = new Date(
-        utc.toLocaleString("en-US", { timeZone: "UTC" }),
-      );
-      const tzRender = new Date(utc.toLocaleString("en-US", { timeZone }));
-      utc = new Date(
-        wall.getTime() + (utcRender.getTime() - tzRender.getTime()),
-      );
-    }
-    return utc.toISOString();
-  } catch {
-    return null;
-  }
-}
 
 async function getPhotos() {
   const query = `*[_type == "photo"] | order(coalesce(date, _createdAt) desc) {
@@ -116,6 +26,18 @@ async function getPhotos() {
     tags,
     song,
     showMusic,
+    track,
+    images[] {
+      _key,
+      asset-> {
+        _id,
+        url,
+        metadata {
+          exif,
+          dimensions
+        }
+      }
+    },
     image {
       asset-> {
         _id,
@@ -128,6 +50,17 @@ async function getPhotos() {
     }
   }`;
   return await client.fetch(query);
+}
+
+// Entries made before the `images` array existed carry a single `image`. Treat
+// both shapes as the same thing — an ordered list — so nothing downstream has
+// to know which era an entry came from.
+function imageSourcesFor(rawPhoto) {
+  if (rawPhoto.images?.length) {
+    return rawPhoto.images.filter((entry) => entry?.asset);
+  }
+  if (rawPhoto.image?.asset) return [{ _key: "legacy", ...rawPhoto.image }];
+  return [];
 }
 
 export default async function Home() {
@@ -152,11 +85,10 @@ export default async function Home() {
         stats.tags[key].count += 1;
       });
     }
-    // Count Cameras
+    // Count Cameras — read off whichever image leads the entry
+    const leadAsset = imageSourcesFor(photo)[0]?.asset;
     const deviceName =
-      photo.device ||
-      photo.image?.asset?.metadata?.exif?.Model ||
-      "Unknown Camera";
+      photo.device || leadAsset?.metadata?.exif?.Model || "Unknown Camera";
     if (deviceName && deviceName !== "Unknown Camera") {
       const key = deviceName.toLowerCase().trim();
       if (!stats.cameras[key]) {
@@ -185,28 +117,26 @@ export default async function Home() {
   const feed = (
     await Promise.all(
       photos.map(async (rawPhoto) => {
-        const asset = rawPhoto.image?.asset;
-        if (!asset) return null;
+        const sources = imageSourcesFor(rawPhoto);
+        if (sources.length === 0) return null;
 
-        let formattedDate = "";
+        // The first image leads: it supplies the card's date, camera, EXIF and
+        // the timestamp the music lookup runs against.
+        const primary = sources[0];
+        const asset = primary.asset;
+
         let rawDate = rawPhoto.date;
         let exifOffset = null; // e.g. "-04:00" when the camera recorded it
-        const sanityExif = rawPhoto.image?.asset?.metadata?.exif;
+        const sanityExif = asset?.metadata?.exif;
         if (sanityExif?.OffsetTimeOriginal) {
           exifOffset = sanityExif.OffsetTimeOriginal;
         }
 
         // 1. Try Sanity EXIF
         if (!rawDate && sanityExif) {
-          const exifDate = sanityExif.DateTimeOriginal || sanityExif.CreateDate;
-          if (exifDate) {
-            if (exifDate.includes(" ")) {
-              const [d, t] = exifDate.split(" ");
-              rawDate = `${d.replace(/:/g, "-")}T${t}`;
-            } else {
-              rawDate = exifDate;
-            }
-          }
+          rawDate = exifToWallClock(
+            sanityExif.DateTimeOriginal || sanityExif.CreateDate,
+          );
         }
 
         // 2. Deep Fallback: ExifReader — only when neither the Studio date nor
@@ -215,7 +145,7 @@ export default async function Home() {
         // (cached) instead of downloading the full-resolution original. If the
         // CDN ignores Range it's no worse than before; if EXIF happens to sit
         // past the chunk, this stays null and we fall back to the upload time.
-        if (!rawDate && asset.url) {
+        if (!rawDate && asset?.url) {
           try {
             const res = await fetch(asset.url, {
               headers: { Range: "bytes=0-262143" }, // first 256 KB
@@ -227,10 +157,7 @@ export default async function Home() {
             const tagDate =
               tags["DateTimeOriginal"]?.description ||
               tags["CreateDate"]?.description;
-            if (tagDate) {
-              const [d, t] = tagDate.split(" ");
-              rawDate = `${d.replace(/:/g, "-")}T${t}`;
-            }
+            if (tagDate) rawDate = exifToWallClock(tagDate);
 
             if (!exifOffset && tags["OffsetTimeOriginal"]?.description) {
               exifOffset = tags["OffsetTimeOriginal"].description;
@@ -246,23 +173,26 @@ export default async function Home() {
           } catch (e) {}
         }
 
-        if (rawDate) {
-          try {
-            formattedDate = new Date(rawDate)
-              .toLocaleString("en-US", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-                hour: "numeric",
-                minute: "numeric",
-                hour12: true,
-                timeZone: "UTC",
-              })
-              .toUpperCase();
-          } catch (e) {}
-        }
+        const formattedDate = formatPhotoDate(rawDate);
 
-        const dimensions = rawPhoto.image?.asset?.metadata?.dimensions;
+        // Every image on the entry, in Studio order, ready for the carousel.
+        const images = sources
+          .map((source, index) => {
+            const dimensions = source.asset?.metadata?.dimensions;
+            const src = urlFor(source)?.width(2000).auto("format").url();
+            if (!src) return null;
+            return {
+              // Namespaced by document: the dev test entry mixes images from
+              // two photos, and legacy entries all carry the same `_key`.
+              key: `${rawPhoto._id}-${source._key || index}`,
+              src,
+              width: dimensions?.width,
+              height: dimensions?.height,
+            };
+          })
+          .filter(Boolean);
+
+        if (images.length === 0) return null;
 
         // Default on: only an explicit false hides the music block
         const showMusic = rawPhoto.showMusic !== false;
@@ -276,9 +206,14 @@ export default async function Home() {
             : null;
 
         // Resolve the track on the server (cached) so the browser doesn't have
-        // to fetch it on every load.
+        // to fetch it on every load. A track picked in the Studio is already
+        // resolved and costs no request at all.
         const track = showMusic
-          ? await resolveTrack({ song: rawPhoto.song, musicTime })
+          ? await resolveTrack({
+              pickedTrack: rawPhoto.track,
+              song: rawPhoto.song,
+              musicTime,
+            })
           : null;
 
         // Sort by when the photo was actually TAKEN (not when it was uploaded),
@@ -289,7 +224,11 @@ export default async function Home() {
         return {
           id: rawPhoto._id,
           slug: rawPhoto.slug?.current || rawPhoto._id,
-          src: urlFor(rawPhoto.image).width(2000).auto("format").url(),
+          images,
+          // Flat lead-image fields, still read by search results and previews.
+          src: images[0].src,
+          width: images[0].width,
+          height: images[0].height,
           title: rawPhoto.title,
           location: rawPhoto.location,
           device:
@@ -305,9 +244,7 @@ export default async function Home() {
           musicTime,
           track,
           sortMs,
-          width: dimensions?.width,
-          height: dimensions?.height,
-          aspectRatio: dimensions?.aspectRatio,
+          aspectRatio: asset?.metadata?.dimensions?.aspectRatio,
           exif: sanityExif || {
             focalLength: null,
             FNumber: null,
@@ -322,12 +259,15 @@ export default async function Home() {
     // Newest taken-date at the top, earliest at the bottom.
     .sort((a, b) => b.sortMs - a.sortMs);
 
+  // Pinned to the top under `next dev` only; a no-op in production.
+  const displayFeed = withDevTestEntry(feed);
+
   return (
     <div className="min-h-screen flex flex-col">
-      <Header stats={formattedStats} photos={feed} />
-      {feed.length > 0 ? (
+      <Header stats={formattedStats} photos={displayFeed} />
+      {displayFeed.length > 0 ? (
         <div className="flex flex-col">
-          {feed.map((photo) => (
+          {displayFeed.map((photo) => (
             <PhotoStage key={photo.id} photo={photo} />
           ))}
         </div>
