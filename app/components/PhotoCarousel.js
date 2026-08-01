@@ -16,18 +16,17 @@ import Image from "next/image";
 // rather than a click. Below this, a wobbly click still opens the lightbox.
 const DRAG_THRESHOLD_PX = 6;
 
-// Slides share a height, so an image's shape decides its width. Left unbounded,
-// a panorama would claim a slide several screens wide and a tall crop would
-// become a sliver — so shapes are held within recognisable portrait/landscape
-// bounds and `object-cover` trims the rest, the way Threads does it.
-const MIN_RATIO = 0.66; // 2:3 portrait
-const MAX_RATIO = 1.5; //  3:2 landscape
-
+// Slides share a height, so an image's own shape decides its width — a
+// landscape slide is simply wider than a portrait one. The box therefore has
+// to match the image's true ratio: cap the width instead and a landscape gets
+// squeezed into a portrait box, where object-cover quietly crops half of it
+// away. Height is what gets bounded (see the height classes below), never
+// width.
 function slideRatio(image) {
   const width = image?.width;
   const height = image?.height;
   if (!width || !height) return 0.8;
-  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, width / height));
+  return width / height;
 }
 
 function prefersReducedMotion() {
@@ -158,8 +157,18 @@ export default function PhotoCarousel({ images, title, onImageClick }) {
   const atStart = activeIndex === 0;
   const atEnd = activeIndex === images.length - 1;
 
+  // Slides share a height, so the widest image is what decides whether the set
+  // fits across the column. Sizing off that one image means an all-portrait
+  // carousel stays tall and only a set that actually contains a landscape pays
+  // for it — rather than every carousel shrinking to accommodate a wide image
+  // it may not even have.
+  const widestRatio = Math.max(...images.map(slideRatio));
+
   return (
-    <div className="relative w-full min-w-0 group/carousel">
+    <div
+      className="@container [--vh-cap:58vh] md:[--vh-cap:66vh] relative w-full min-w-0 group/carousel"
+      style={{ "--widest-ratio": widestRatio }}
+    >
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
@@ -173,13 +182,19 @@ export default function PhotoCarousel({ images, title, onImageClick }) {
         className="no-scrollbar flex gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory cursor-grab active:cursor-grabbing focus:outline-none focus-visible:ring-1 focus-visible:ring-foreground/30 rounded-lg"
       >
         {images.map((image, index) => (
+          /* Height is bounded two ways: by the viewport (--vh-cap), so a slide
+             never dwarfs the screen, and by what the widest image in this
+             carousel needs to fit across the column — 94% of it, leaving the
+             next slide peeking. There is deliberately no max-width: capping
+             width is what squeezed landscapes into portrait boxes and let
+             object-cover crop them. */
           <div
             key={image.key || image.src}
             ref={(node) => {
               slideRefs.current[index] = node;
             }}
             onClick={() => handleSlideClick(index)}
-            className="snap-start shrink-0 h-[58vh] md:h-[66vh] max-h-[760px] min-h-[280px] max-w-[calc(100%-2.5rem)] relative bg-neutral-900 rounded-xl overflow-hidden cursor-pointer"
+            className="snap-start shrink-0 h-[min(var(--vh-cap),calc(94cqw/var(--widest-ratio)))] max-h-[760px] min-h-[220px] relative bg-neutral-900 rounded-xl overflow-hidden cursor-pointer"
             style={{ aspectRatio: slideRatio(image) }}
           >
             <Image
