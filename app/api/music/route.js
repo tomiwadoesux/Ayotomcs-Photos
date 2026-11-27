@@ -2,11 +2,10 @@ import { MUSIC_API_BASE } from "@/lib/music";
 
 // Same-origin proxy for the music API.
 //
-// The public feed talks to the upstream API straight from the server, but the
-// Sanity Studio's song picker runs in the browser, where a cross-origin call to
-// ayotomcs.me depends on CORS headers we don't control. Routing it through here
-// keeps the request same-origin and lets the response be cached once for
-// everyone rather than per editor.
+// The public feed talks to the upstream API straight from the server. This
+// route is the browser-friendly way to look a track up by hand (e.g. to pin a
+// `track` on an entry in content/photos.json), since a cross-origin call to
+// ayotomcs.me depends on CORS headers we don't control.
 //
 //   /api/music?time=2026-04-09T22:16:26.000Z  → what was playing then
 //   /api/music?q=On%20Fye%20The%20Simps       → look a track up by name

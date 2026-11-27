@@ -1,46 +1,11 @@
-import { client, urlFor } from "@/sanity/lib/client";
+import { getPhotoEntry } from "@/lib/photos";
 import PhotoRedirect from "./PhotoRedirect";
 
 export const revalidate = 60;
 
-async function getPhoto(slug) {
-  const query = `*[_type == "photo" && slug.current == $slug][0] {
-    _id,
-    title,
-    slug,
-    location,
-    images[] {
-      _key,
-      asset-> {
-        _id,
-        url,
-        metadata {
-          dimensions
-        }
-      }
-    },
-    image {
-      asset-> {
-        _id,
-        url,
-        metadata {
-          dimensions
-        }
-      }
-    }
-  }`;
-  return await client.fetch(query, { slug });
-}
-
-// An entry can hold several images; the first one represents it in link
-// previews. Older entries only ever have the single `image`.
-function leadImage(photo) {
-  return photo?.images?.find((entry) => entry?.asset) || photo?.image || null;
-}
-
 export async function generateMetadata({ params }) {
   const { slug } = await params;
-  const photo = await getPhoto(slug);
+  const photo = await getPhotoEntry(slug);
 
   if (!photo) {
     return {
@@ -48,23 +13,8 @@ export async function generateMetadata({ params }) {
     };
   }
 
-  const lead = leadImage(photo);
-  if (!lead) {
-    return {
-      title: photo.title ? `${photo.title} | Ayotomcs` : "Photos | Ayotomcs",
-    };
-  }
-
-  const ogImageUrl = urlFor(lead)
-    .width(1200)
-    .height(630)
-    .fit("crop")
-    .auto("format")
-    .url();
-
-  const title = photo.title
-    ? `${photo.title} | Ayotomcs`
-    : "Photos | Ayotomcs";
+  const lead = photo.images[0];
+  const title = photo.title ? `${photo.title} | Ayotomcs` : "Photos | Ayotomcs";
   const description = photo.location
     ? `Photo taken at ${photo.location}`
     : "A photo by Ayotomiwa";
@@ -77,9 +27,9 @@ export async function generateMetadata({ params }) {
       description,
       images: [
         {
-          url: ogImageUrl,
-          width: 1200,
-          height: 630,
+          url: lead.src,
+          width: lead.width || 1200,
+          height: lead.height || 630,
           alt: photo.title || "Photo",
         },
       ],
@@ -88,19 +38,18 @@ export async function generateMetadata({ params }) {
       card: "summary_large_image",
       title,
       description,
-      images: [ogImageUrl],
+      images: [lead.src],
     },
   };
 }
 
 export default async function PhotoPage({ params }) {
   const { slug } = await params;
-  const photo = await getPhoto(slug);
+  const photo = await getPhotoEntry(slug);
 
   // Full-size image for the brief moment before a real visitor is redirected,
   // and for any crawler that scrapes the page's images directly.
-  const lead = leadImage(photo);
-  const imageUrl = lead ? urlFor(lead).width(1600).auto("format").url() : null;
+  const imageUrl = photo?.images[0]?.src || null;
 
   // IMPORTANT: don't server-redirect here.
   //

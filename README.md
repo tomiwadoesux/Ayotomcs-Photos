@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# photos.ayotomcs.me
 
-## Getting Started
+A photo feed built with Next.js. All content lives in this repository: image
+files under `public/photos/`, entry details in `content/photos.json`. No CMS.
 
-First, run the development server:
+## Adding a photo
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+1. Drop the image file(s) into `public/photos/<slug>/` (JPEG/PNG/WebP — EXIF
+   is read straight off the file for date, camera and exposure info).
+2. Add an entry to `content/photos.json`:
+
+```json
+{
+  "slug": "sunset-lagos",
+  "title": "Sunset",
+  "location": "Lagos",
+  "tags": ["golden hour"],
+  "images": ["sunset-lagos/1.jpg", "sunset-lagos/2.jpg"]
+}
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Two or more images turn the entry into a swipeable carousel; the first image
+leads the feed and link previews.
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+Everything else is optional and falls back to the image's own EXIF:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `date` — ISO timestamp; overrides the EXIF capture time
+- `device` — overrides the EXIF camera model
+- `showMusic` — set `false` to hide the "was listening to" block
+- `song` — a track name to look up at build time
+- `track` — a resolved track object (`title`, `artists`, `album`,
+  `albumArtUrl`, `songUrl`, `trackId`, `lyricsSnippet`) to pin a song without
+  any lookup; `/api/music?time=<ISO>` or `/api/music?q=<name>` helps find one
+- `createdAt` — fallback sort timestamp when there's no date anywhere
 
-## Learn More
+3. Commit and push. Vercel redeploys and the feed updates.
 
-To learn more about Next.js, take a look at the following resources:
+## Development
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm install
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Migrating off Sanity
 
-## Deploy on Vercel
+The entries that used to live in Sanity can be exported once with:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+SANITY_PROJECT_ID=xxxxxxxx SANITY_DATASET=production node scripts/migrate-from-sanity.mjs
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+It downloads every image into `public/photos/` and rebuilds
+`content/photos.json` with all titles, locations, tags, dates and pinned
+tracks. Review the result, commit, push — then the Sanity project can be
+deleted.
