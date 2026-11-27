@@ -25,9 +25,33 @@ if (!projectId) {
 
 const QUERY = `*[_type == "photo"] | order(coalesce(date, _createdAt) desc) {
   _id, _createdAt, title, slug, location, date, device, tags, song, showMusic, track,
-  images[] { _key, asset-> { url, originalFilename } },
-  image { asset-> { url, originalFilename } }
+  images[] { _key, asset-> { url, originalFilename, metadata { exif } } },
+  image { asset-> { url, originalFilename, metadata { exif } } }
 }`;
+
+// Sanity strips EXIF out of the files it serves and keeps it as metadata, so
+// the manifest has to carry it — these are the keys the site reads.
+const EXIF_KEYS = [
+  "Model",
+  "DateTimeOriginal",
+  "CreateDate",
+  "OffsetTimeOriginal",
+  "FocalLength",
+  "FocalLengthIn35mmFormat",
+  "FNumber",
+  "ExposureTime",
+  "ISO",
+];
+
+function pickExif(metadata) {
+  const exif = metadata?.exif;
+  if (!exif) return null;
+  const picked = {};
+  for (const key of EXIF_KEYS) {
+    if (exif[key] !== undefined && exif[key] !== null) picked[key] = exif[key];
+  }
+  return Object.keys(picked).length ? picked : null;
+}
 
 const ROOT = process.cwd();
 const PHOTOS_DIR = path.join(ROOT, "public", "photos");
@@ -95,7 +119,10 @@ for (const entry of entries) {
     process.stdout.write(`  ${slug}/${fileName} ... `);
     await download(assetUrl, path.join(dir, fileName));
     console.log("ok");
-    imagePaths.push(`${slug}/${fileName}`);
+    const exif = pickExif(sources[i].asset.metadata);
+    imagePaths.push(
+      exif ? { file: `${slug}/${fileName}`, exif } : `${slug}/${fileName}`,
+    );
   }
 
   manifest.push({
